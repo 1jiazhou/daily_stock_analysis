@@ -628,8 +628,20 @@ def get_open_markets_today() -> Set[str]:
     for mkt, tz_name in MARKET_TIMEZONE.items():
         try:
             tz = ZoneInfo(tz_name)
-            today = datetime.now(tz).date()
-            if is_market_open(mkt, today):
+            now = datetime.now(tz)
+            today = now.date()
+            ref_date = today
+            if now.hour < 12 and not is_market_open(mkt, today):
+                # 定时运行可能被平台排队延迟数小时才真正执行（例如周五
+                # 18:00 的运行拖到周六凌晨才启动）。若仍按执行当天判断，
+                # 会把本应属于前一交易日的运行误判为非交易日而静默跳过
+                # （2026-11-27 的周五报告即因此缺席）。当地时间尚在正午
+                # 之前、且前一自然日为交易日时，按前一自然日评估，使
+                # 延迟执行仍能生成前一交易日的报告。
+                prev = today - timedelta(days=1)
+                if is_market_open(mkt, prev):
+                    ref_date = prev
+            if is_market_open(mkt, ref_date):
                 result.add(mkt)
         except Exception as e:
             logger.warning("get_open_markets_today fail-open for %s: %s", mkt, e)
